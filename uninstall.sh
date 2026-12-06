@@ -83,17 +83,28 @@ if [ -e "$BIN_DIR/claudex" ]; then rm -f "$BIN_DIR/claudex"; ok "Removed $BIN_DI
 if [ -e "$BIN_DIR/ghapi" ]; then rm -f "$BIN_DIR/ghapi"; ok "Removed $BIN_DIR/ghapi"; fi
 
 # Policy files
-for f in sandbox.base.json sandbox.strict.json compose-settings.py; do
+for f in sandbox.base.json sandbox.strict.json compose-settings.py doctor.py; do
   [ -e "$HARNESS_DIR/$f" ] && rm -f "$HARNESS_DIR/$f"
 done
-rmdir "$HARNESS_DIR" 2>/dev/null && ok "Removed $HARNESS_DIR/" || warn "Left $HARNESS_DIR/ (not empty or absent)."
 
 # Plugin
 if command -v claude >/dev/null 2>&1; then
   claude plugin uninstall "$PLUGIN@$MARKETPLACE" >/dev/null 2>&1 \
     && ok "Uninstalled plugin '$PLUGIN'." \
     || warn "Could not uninstall plugin automatically — try: claude plugin uninstall $PLUGIN@$MARKETPLACE"
+  # Unregister the marketplace too, or it is left pointing at the copy below.
+  claude plugin marketplace remove "$MARKETPLACE" >/dev/null 2>&1 \
+    && ok "Removed marketplace '$MARKETPLACE'." \
+    || warn "Could not remove the marketplace — try: claude plugin marketplace remove $MARKETPLACE"
 fi
+
+# The pinned plugin copy install.sh made. Removed after the plugin itself, so
+# no session is left reading hooks from a folder that is disappearing.
+if [ -d "$HARNESS_DIR/plugin" ]; then
+  rm -rf "$HARNESS_DIR/plugin"
+  ok "Removed $HARNESS_DIR/plugin/"
+fi
+rmdir "$HARNESS_DIR" 2>/dev/null && ok "Removed $HARNESS_DIR/" || warn "Left $HARNESS_DIR/ (not empty or absent)."
 
 cat <<EOF
 

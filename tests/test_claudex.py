@@ -945,6 +945,65 @@ class TestProjectSandboxSettings(ClaudexCase):
         self.assertNotIn("excludedCommands", proc.stderr)
 
 
+class TestDoctorAndPlatform(ClaudexCase):
+    """`--doctor` runs bin/doctor.py and exits; native Windows stops early."""
+
+    def setUp(self):
+        super().setUp()
+        self.stub_bin = os.path.dirname(shutil.which("claude", path=self.env["PATH"]))
+        shutil.copy(os.path.join(REPO_ROOT, "bin", "doctor.py"), self.harness_dir)
+        # A pinned-looking plugin folder holding the real hooks.
+        self.plugin = os.path.join(self.tmp, "plugin")
+        shutil.copytree(os.path.join(REPO_ROOT, "hooks"),
+                        os.path.join(self.plugin, "hooks"))
+        listing = json.dumps([{"id": "bypass-safety-harness@claude-safety-harness",
+                               "enabled": True, "readFromFolder": self.plugin}])
+        # `claude plugin list --json` answers with the listing; anything else
+        # records argv like the usual stub, so a real launch is still visible.
+        self.stub("claude", '#!/usr/bin/env bash\n'
+                  'if [ "$1 $2 $3" = "plugin list --json" ]; then\n'
+                  "  printf '%%s\\n' '%s'\n  exit 0\nfi\n" % listing
+                  + 'printf \'%s\\n\' "$@" > "$CLAUDE_STUB_OUT"\n')
+        # So the platform check passes on a Linux runner without bubblewrap.
+        self.stub("bwrap", "#!/bin/sh\nexit 0\n")
+        self.stub("socat", "#!/bin/sh\nexit 0\n")
+
+    def stub(self, name, body):
+        path = os.path.join(self.stub_bin, name)
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(body)
+        os.chmod(path, 0o755)
+
+    def test_doctor_runs_the_checks_and_does_not_launch(self):
+        proc = self.run_claudex(["--doctor"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("PASS  hooks", proc.stdout)
+        self.assertIn("PASS  plugin", proc.stdout)
+        self.assertIn("all checks passed", proc.stdout)
+        self.assertIsNone(self.stub_argv(), "doctor must not launch a session")
+
+    def test_doctor_fails_when_the_guard_lets_the_sentinel_through(self):
+        with open(os.path.join(self.plugin, "hooks", "guard-bash.py"), "w") as fh:
+            fh.write("import sys; sys.stdin.read()\n")
+        proc = self.run_claudex(["--doctor"])
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("FAIL  hooks", proc.stdout)
+
+    def test_doctor_without_doctor_py_says_to_install(self):
+        os.remove(os.path.join(self.harness_dir, "doctor.py"))
+        proc = self.run_claudex(["--doctor"])
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("install.sh", proc.stderr)
+
+    def test_native_windows_stops_before_launch(self):
+        self.stub("uname", "#!/bin/sh\necho MINGW64_NT-10.0-26300\n")
+        for args in ([], ["--doctor"]):
+            proc = self.run_claudex(args)
+            self.assertEqual(proc.returncode, 1, args)
+            self.assertIn("WSL2", proc.stderr)
+            self.assertIsNone(self.stub_argv())
+
+
 class TestArrayExpansionGuardPresent(unittest.TestCase):
     """Static guard: CI's ubuntu bash is 5.x and can't reproduce the macOS
     bash-3.2 empty-array bug behaviorally (see module docstring), so this is
