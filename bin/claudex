@@ -5,6 +5,9 @@
 #                      project + temp (kernel-enforced); network open.
 #   claudex --strict   same, plus: NO subprocess network egress, secret files
 #                      (~/.ssh, ~/.aws, ...) hidden, secret env vars scrubbed.
+#   claudex --doctor   check every layer is really working (sandbox deps, policy
+#                      files, plugin enabled, guard denies a harmless sentinel)
+#                      and exit; combines with --account.
 #   claudex --account claude-personal
 #                      run as the account whose config dir is ~/.claude-personal
 #                      (sets CLAUDE_CONFIG_DIR); `--account claude` is the default
@@ -24,12 +27,14 @@ TRUSTED_ROOTS="${CLAUDEX_TRUSTED_ROOTS:-$HOME/.claude/harness-trusted-roots.txt}
 
 # --- parse args: consume --strict/--account, pass the rest through ----------
 strict=0
+doctor=0
 account=""
 account_set=0
 pass_args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --strict)    strict=1 ;;
+    --doctor)    doctor=1 ;;
     --account=*) account="${1#--account=}"; account_set=1 ;;
     --account)
       if [ $# -lt 2 ]; then
@@ -44,6 +49,20 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+# --- native Windows: there is no sandbox to launch into -------------------
+# Claude Code's sandbox runs on macOS, Linux and WSL2 only. The policy files
+# set failIfUnavailable, so claude itself would exit at startup -- this says
+# why, and what to do, before that. (python3 there is also usually the Store
+# stub, so --doctor could not run either.)
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    echo "claudex: native Windows has no OS sandbox, so claudex can't run here." >&2
+    echo "        Install a WSL2 distro (wsl --install -d Ubuntu), then install and run" >&2
+    echo "        the harness inside it. The plugin hooks still apply to plain 'claude'." >&2
+    exit 1
+    ;;
+esac
 
 # --- pick the account: its config dir holds the login, plugins, history -----
 # Only `claude` or `claude-<name>` so the flag can't point claude at an
@@ -92,6 +111,16 @@ if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
   account_desc="$CLAUDE_CONFIG_DIR"
 else
   account_desc="$HOME/.claude (default)"
+fi
+
+# --- --doctor: report on the installed harness, for the account above -------
+if [ "$doctor" -eq 1 ]; then
+  echo "claudex: doctor for account → $account_desc" >&2
+  if [ ! -f "$HARNESS_DIR/doctor.py" ]; then
+    echo "claudex: missing $HARNESS_DIR/doctor.py — run ./install.sh first." >&2
+    exit 1
+  fi
+  exec python3 "$HARNESS_DIR/doctor.py" "$HARNESS_DIR"
 fi
 
 if [ "$strict" -eq 1 ]; then

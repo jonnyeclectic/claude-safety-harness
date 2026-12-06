@@ -14,6 +14,7 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLAUDE_DIR="$HOME/.claude"
 HARNESS_DIR="$CLAUDE_DIR/harness"
+PLUGIN_DIR="$HARNESS_DIR/plugin"
 BIN_DIR="$HOME/.local/bin"
 MARKETPLACE="claude-safety-harness"
 PLUGIN="bypass-safety-harness"
@@ -72,6 +73,9 @@ command -v python3 >/dev/null 2>&1 || die "'python3' is not on PATH."
 case "$(uname -s)" in
   Darwin) ok "macOS detected — Seatbelt sandbox is built in." ;;
   Linux)  warn "Linux: the sandbox needs bubblewrap + socat → sudo apt-get install bubblewrap socat" ;;
+  MINGW*|MSYS*|CYGWIN*)
+          warn "Native Windows: installing the plugin hooks only. Claude Code has no sandbox here,"
+          warn "so claudex won't run; for the full harness, install inside WSL2." ;;
   *)      warn "Unrecognized OS $(uname -s); the OS sandbox may be unavailable." ;;
 esac
 
@@ -91,14 +95,40 @@ fi
 rm -f "$_probe"
 
 # ---------------------------------------------------------------------------
-# 2. Plugin (hooks) at user scope, from this local clone
+# 2. Plugin (hooks) at user scope, from a pinned copy of this clone
 # ---------------------------------------------------------------------------
+# Claude Code reads a folder marketplace's plugin straight from that folder,
+# live, on every hook call. Registering this clone would make the guards
+# whatever branch or half-finished edit is checked out here -- switch to an
+# old branch and every session runs that branch's hooks. So the plugin is
+# copied to $PLUGIN_DIR, and only re-running install.sh changes it. It also
+# sits outside any project, where a claudex session's bash subprocesses are
+# kernel-denied writes. (The built-in Edit/Write tools are not sandboxed;
+# only guard-paths' out-of-workdir gate, off by default, asks about those.)
+#
+# Staged then swapped in with two renames, so a running session never sees
+# the folder half-copied.
+mkdir -p "$HARNESS_DIR"
+stage="$HARNESS_DIR/.plugin.new.$$"
+old="$HARNESS_DIR/.plugin.old.$$"
+rm -rf "$stage" "$old"
+mkdir -p "$stage"
+cp -R "$REPO_DIR/.claude-plugin" "$REPO_DIR/hooks" "$REPO_DIR/bin" "$stage/"
+cp "$REPO_DIR/LICENSE" "$stage/"
+find "$stage" -name __pycache__ -type d -prune -exec rm -rf {} +
+if [ -e "$PLUGIN_DIR" ]; then mv "$PLUGIN_DIR" "$old"; fi
+mv "$stage" "$PLUGIN_DIR"
+rm -rf "$old"
+ok "Plugin copied → $PLUGIN_DIR (re-run install.sh to update it)."
+
 info "Registering marketplace + installing/updating plugin (user scope)…"
-# `add` registers the marketplace on first run; on later runs it no-ops, so we
+# `add` registers the marketplace on first run. On later runs it re-points a
+# marketplace of the same name at this folder (an older install pointed it at
+# the clone itself), and installed plugins follow without a reinstall. We
 # also `update` to re-read the manifest from source. Without that refresh a
 # bumped plugin version is never seen and `install` treats the stale cached
 # version as already satisfied (leaving your hooks out of date).
-claude plugin marketplace add    "$REPO_DIR"   --scope user >/dev/null 2>&1 || true
+claude plugin marketplace add    "$PLUGIN_DIR" --scope user >/dev/null 2>&1 || true
 claude plugin marketplace update "$MARKETPLACE"             >/dev/null 2>&1 || true
 if claude plugin install "$PLUGIN@$MARKETPLACE" --scope user >/dev/null 2>&1; then
   ok "Plugin '$PLUGIN' installed."
@@ -115,7 +145,8 @@ mkdir -p "$HARNESS_DIR"
 cp "$REPO_DIR/settings/sandbox.base.json"   "$HARNESS_DIR/"
 cp "$REPO_DIR/settings/sandbox.strict.json" "$HARNESS_DIR/"
 cp "$REPO_DIR/bin/compose-settings.py"      "$HARNESS_DIR/"
-chmod +x "$HARNESS_DIR/compose-settings.py"
+cp "$REPO_DIR/bin/doctor.py"                "$HARNESS_DIR/"
+chmod +x "$HARNESS_DIR/compose-settings.py" "$HARNESS_DIR/doctor.py"
 ok "Policy files → $HARNESS_DIR/ (edit these to tune the sandbox; no reinstall needed)."
 
 # ---------------------------------------------------------------------------
@@ -151,6 +182,7 @@ Done. Start a NEW claude session so the plugin hooks load (verify with /hooks).
 
   claudex            sandboxed bypass here — writes limited to project + temp
   claudex --strict   + no subprocess network, secret files/env hidden
+  claudex --doctor   check the sandbox, plugin and guards are really working
 
 Optional global hard allow-list (affects ALL claude sessions):
   sudo $REPO_DIR/install.sh --managed-allowlist

@@ -158,5 +158,72 @@ class TestManagedAllowlistUninstall(ManagedAllowlistCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
 
+class TestPinnedPluginInstall(unittest.TestCase):
+    """install.sh registers a COPY of the plugin, never the clone itself.
+
+    Claude Code reads a folder marketplace live, so registering the clone made
+    the guards follow whatever branch was checked out there. A stub `claude`
+    records every call, and HOME is a temp dir, so nothing real is touched.
+    """
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="harness-install-home-")
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
+        stub_bin = os.path.join(self.home, "stub-bin")
+        os.makedirs(stub_bin)
+        self.calls = os.path.join(self.home, "claude-calls.txt")
+        with open(os.path.join(stub_bin, "claude"), "w", newline="\n") as fh:
+            fh.write('#!/usr/bin/env bash\necho "$*" >> "$CLAUDE_CALLS"\n')
+        os.chmod(os.path.join(stub_bin, "claude"), 0o755)
+        self.env = dict(os.environ)
+        self.env.update(HOME=self.home, CLAUDE_CALLS=self.calls,
+                        PATH=stub_bin + os.pathsep + self.env.get("PATH", ""))
+        self.env.pop("CLAUDE_CONFIG_DIR", None)
+        self.harness = os.path.join(self.home, ".claude", "harness")
+        self.plugin = os.path.join(self.harness, "plugin")
+
+    def run_script(self, script):
+        return subprocess.run(["bash", script], capture_output=True, text=True,
+                              env=self.env)
+
+    def claude_calls(self):
+        with open(self.calls, encoding="utf-8") as fh:
+            return fh.read().splitlines()
+
+    def test_registers_the_copy_not_the_clone(self):
+        proc = self.run_script(INSTALL)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        adds = [c for c in self.claude_calls() if c.startswith("plugin marketplace add ")]
+        self.assertEqual(adds, ["plugin marketplace add %s --scope user" % self.plugin])
+
+    def test_the_copy_holds_the_plugin_and_nothing_else(self):
+        self.assertEqual(self.run_script(INSTALL).returncode, 0)
+        for rel in (".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
+                    "hooks/hooks.json", "hooks/run-hook.sh", "hooks/guard-bash.py",
+                    "bin/claudex", "LICENSE"):
+            self.assertTrue(os.path.isfile(os.path.join(self.plugin, rel)), rel)
+        for rel in ("tests", ".git", "install.sh"):
+            self.assertFalse(os.path.exists(os.path.join(self.plugin, rel)), rel)
+        self.assertTrue(os.path.isfile(os.path.join(self.harness, "doctor.py")))
+
+    def test_reinstall_replaces_the_copy_and_leaves_no_staging_dirs(self):
+        self.assertEqual(self.run_script(INSTALL).returncode, 0)
+        stale = os.path.join(self.plugin, "hooks", "stale-from-last-install.py")
+        open(stale, "w").close()
+        self.assertEqual(self.run_script(INSTALL).returncode, 0)
+        self.assertFalse(os.path.exists(stale))
+        self.assertTrue(os.path.isfile(os.path.join(self.plugin, "hooks", "run-hook.sh")))
+        leftovers = [n for n in os.listdir(self.harness) if n.startswith(".plugin.")]
+        self.assertEqual(leftovers, [])
+
+    def test_uninstall_removes_the_copy_and_the_marketplace(self):
+        self.assertEqual(self.run_script(INSTALL).returncode, 0)
+        proc = self.run_script(UNINSTALL)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(os.path.exists(self.plugin))
+        self.assertIn("plugin marketplace remove claude-safety-harness",
+                      self.claude_calls())
+
+
 if __name__ == "__main__":
     unittest.main()

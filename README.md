@@ -54,12 +54,31 @@ cd claude-safety-harness
 `install.sh` is idempotent and **never edits your `~/.claude/settings.json`** (the sandbox
 is applied per-launch by `claudex`). It:
 
-- installs the plugin (hooks) at **user scope** so they load in every session;
-- copies the sandbox policy files + helper to `~/.claude/harness/`;
+- copies the plugin to `~/.claude/harness/plugin/` and installs it from there at **user
+  scope**, so the hooks load in every session;
+- copies the sandbox policy files + helpers to `~/.claude/harness/`;
 - installs the `claudex` launcher to `~/.local/bin/`;
 - seeds `~/.claude/harness-trusted-roots.txt`.
 
-Start a **new** session afterwards so the hooks load (verify with `/hooks`).
+Start a **new** session afterwards so the hooks load (verify with `/hooks`), then check
+everything end to end:
+
+```bash
+claudex --doctor    # sandbox deps, policy files, plugin enabled, guard really denies
+```
+
+The doctor sends a harmless sentinel, `: rm -rf /` (`:` is the shell's no-op), through
+the hook Claude Code actually loads, and fails if it isn't denied. It exits nonzero on
+any failure, so it also works as a CI or login check. Add `--account <name>` to check
+another account.
+
+**The plugin is a pinned copy, not your clone.** Claude Code reads a folder plugin live
+on every hook call, so installing from the clone would make your guards whatever branch
+happens to be checked out there. Changes in the clone reach your sessions only when you
+re-run `./install.sh`. To try a branch's hooks without installing them, use
+`claude --plugin-dir /path/to/clone` for that session. `claudex --doctor` warns if the
+plugin is being read from a git checkout (older installs did this; re-run `./install.sh`
+to switch).
 
 ### Windows
 
@@ -67,9 +86,10 @@ Claude Code's OS sandbox [doesn't run on native Windows](https://code.claude.com
 so the hard wall needs **WSL2**: install a distro (`wsl --install -d Ubuntu`) and follow the
 Linux steps inside it. WSL1 has no sandbox.
 
-On native Windows (Git Bash) only the plugin hooks apply. `claudex` refuses to start there:
-the policy files set `sandbox.failIfUnavailable`, so Claude Code exits instead of running
-bypass mode unsandboxed. The hooks find Python as `python3`, `python` or `py -3` and skip the
+On native Windows (Git Bash) only the plugin hooks apply. `claudex` refuses to start there
+and points you at WSL2; even past that check, the policy files set
+`sandbox.failIfUnavailable`, so Claude Code exits instead of running bypass mode
+unsandboxed. In WSL, `claudex --doctor` fails on WSL1 and on missing `bwrap`/`socat`. The hooks find Python as `python3`, `python` or `py -3` and skip the
 Microsoft Store `python3` stub, which exits without running anything. If no Python 3 is found,
 the guards **block** Bash and file-edit calls rather than let them through unchecked; the
 test nudge only warns.
@@ -80,6 +100,7 @@ test nudge only warns.
 cd ~/projects/my-app
 claudex             # sandboxed bypass session, right here
 claudex --strict    # + no subprocess network, secrets hidden
+claudex --doctor    # check the sandbox, plugin and guards really work, then exit
 claudex --account claude-personal   # run as the ~/.claude-personal account
 claudex -p "…"      # any extra args pass straight through to `claude`
 ```
@@ -537,7 +558,7 @@ Restore from a normal terminal first, then `dotnet test --no-restore` inside the
 ## Uninstall
 
 ```bash
-./uninstall.sh                        # remove launcher + policy files + plugin
+./uninstall.sh                        # remove launcher, policy files, plugin + its copy
 sudo ./uninstall.sh --managed-allowlist   # if you installed the global allow-list
 ```
 
