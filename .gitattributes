@@ -1,0 +1,4 @@
+# Check everything out with LF line endings, on every OS. A Windows clone with
+# core.autocrlf=true would otherwise get CRLF in the shell scripts, and sh then
+# fails on the stray \r (hooks/run-hook.sh is in the path of every tool call).
+* text=auto eol=lf
