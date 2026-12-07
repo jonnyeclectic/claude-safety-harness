@@ -27,6 +27,7 @@ check: test
 # not help, it skips them and still exits 0, so a syntax error there would lint
 # clean. py_compile compiles whatever path it is given.
 lint:
+	sh -n hooks/run-hook.sh
 	PYTHONPYCACHEPREFIX=$${TMPDIR:-/tmp}/harness-pyc \
 		$(PYTHON) -m compileall -q hooks tests
 	PYTHONPYCACHEPREFIX=$${TMPDIR:-/tmp}/harness-pyc \

@@ -42,8 +42,8 @@ gap the sandbox can't (the built-in file tools aren't sandboxed). Belt and suspe
 
 ## Install
 
-Requires Claude Code and `python3` on `PATH` (macOS has Seatbelt built in; on Linux
-`sudo apt-get install bubblewrap socat`).
+Requires Claude Code and Python 3 on `PATH` as `python3`, `python` or `py` (macOS has
+Seatbelt built in; on Linux `sudo apt-get install bubblewrap socat`).
 
 ```bash
 git clone https://github.com/jonnyeclectic/claude-safety-harness
@@ -60,6 +60,19 @@ is applied per-launch by `claudex`). It:
 - seeds `~/.claude/harness-trusted-roots.txt`.
 
 Start a **new** session afterwards so the hooks load (verify with `/hooks`).
+
+### Windows
+
+Claude Code's OS sandbox [doesn't run on native Windows](https://code.claude.com/docs/en/sandboxing),
+so the hard wall needs **WSL2**: install a distro (`wsl --install -d Ubuntu`) and follow the
+Linux steps inside it. WSL1 has no sandbox.
+
+On native Windows (Git Bash) only the plugin hooks apply. `claudex` refuses to start there:
+the policy files set `sandbox.failIfUnavailable`, so Claude Code exits instead of running
+bypass mode unsandboxed. The hooks find Python as `python3`, `python` or `py -3` and skip the
+Microsoft Store `python3` stub, which exits without running anything. If no Python 3 is found,
+the guards **block** Bash and file-edit calls rather than let them through unchecked; the
+test nudge only warns.
 
 ## Usage
 
